@@ -1037,7 +1037,7 @@
 
       /* ---------- Berechnungen ---------- */
       const gv = (s, i) => {
-        const v = s.g[i];
+        const v = i < (s.n || S.exams) ? s.g[i] : "";
         return v === "" || v == null || isNaN(+v) ? null : r1(v);
       };
       const gr = (s) => Array.from({ length: S.exams }, (_, i) => gv(s, i));
@@ -1803,9 +1803,9 @@
 
       /* ---------- Tabelle ---------- */
       function table() {
+        S.subjects.forEach((s) => (s.n = Math.min(10, Math.max(1, s.n | 0 || S.exams))));
+        if (S.subjects.length) S.exams = Math.max(...S.subjects.map((s) => s.n));
         const n = S.exams;
-        // unvollständige Fächer können nicht abgeschlossen bleiben
-        S.subjects.forEach((s) => { if (s.done && gr(s).includes(null)) s.done = false; });
         $("exN").textContent = n;
         $("th").innerHTML =
           '<tr><th class="nm">Fach</th>' +
@@ -1823,11 +1823,12 @@
               esc(s.name) +
               '<br><button class="b" data-done="' + s.id + '">' +
               (s.done ? "✔ Abgeschlossen – öffnen" : "Fach abschliessen") +
-              "</button></td>" +
+              '</button><br><small>Prüfungen <button class="ib" title="Eine weniger" data-nm="' + s.id + '">−</button>' +
+              s.n + '<button class="ib" title="Eine mehr" data-np="' + s.id + '">+</button></small></td>' +
               Array.from(
                 { length: n },
                 (_, i) =>
-                  '<td><input type="number" step="0.1" min="' + MIN + '" max="' + MAX + '" data-s="' +
+                  i >= s.n ? "<td>–</td>" : '<td><input type="number" step="0.1" min="' + MIN + '" max="' + MAX + '" data-s="' +
                   s.id +
                   '" data-i="' +
                   i +
@@ -1873,13 +1874,18 @@
         el.style.borderColor = "";
       };
       $("tb").onclick = (e) => {
+        const nb = e.target.closest("button[data-nm], button[data-np]");
+        if (nb) {
+          const s = S.subjects.find((x) => x.id === (nb.dataset.nm || nb.dataset.np));
+          if (s.done || S.locked) return;
+          s.n = Math.min(10, Math.max(1, s.n + (nb.dataset.np ? 1 : -1)));
+          table();
+          upd();
+          return;
+        }
         const dn = e.target.closest("button[data-done]");
         if (dn) {
           const s = S.subjects.find((x) => x.id === dn.dataset.done);
-          if (!s.done && gr(s).includes(null)) {
-            modal("Noch nicht vollständig", "<p>Trage zuerst alle Noten dieses Fachs ein.</p>", [{ t: "OK" }]);
-            return;
-          }
           s.done = !s.done;
           table();
           upd();
@@ -1924,6 +1930,7 @@
       $("exMin").onclick = () => {
         if (S.exams > 1) {
           S.exams--;
+          S.subjects.forEach((s) => s.n--);
           table();
           upd();
         }
@@ -1931,6 +1938,7 @@
       $("exPlus").onclick = () => {
         if (S.exams < 10) {
           S.exams++;
+          S.subjects.forEach((s) => s.n++);
           table();
           upd();
         }
@@ -2013,6 +2021,7 @@
           subjects: S.subjects.map((s) => ({
             name: s.name,
             color: s.color,
+            n: s.n,
             g: withG ? s.g.slice(0, S.exams) : [],
           })),
           averages: S.avgs.map((a) => ({
@@ -2040,6 +2049,7 @@
         p.subjects.forEach((x) => {
           const s = addSubject(String(x.name).slice(0, 14), x.g || []);
           if (/^#[0-9a-f]{6}$/i.test(x.color || "")) s.color = x.color;
+          s.n = x.n;
         });
         S.avgs = p.averages.map((a) => ({
           id: uid(),
@@ -2413,7 +2423,7 @@
           p.subjects = S.subjects.map((s) => {
             const id = uid();
             m[s.id] = id;
-            return { id, name: s.name, g: [], color: s.color };
+            return { id, name: s.name, g: [], color: s.color, n: s.n };
           });
           p.avgs = S.avgs.map((a) => ({
             id: uid(),
@@ -2781,6 +2791,10 @@
                 $("cErr").textContent = "Fach abgeschlossen oder Tabelle gesperrt.";
                 return false;
               }
+              if (ei >= s.n) {
+                $("cErr").textContent = "Dieses Fach hat nur " + s.n + " Prüfungen.";
+                return false;
+              }
               while (s.g.length <= ei) s.g.push("");
               s.g[ei] = g;
               S.meta[sid + ":" + ei] = Object.assign({}, S.meta[sid + ":" + ei], m);
@@ -2827,7 +2841,7 @@
       };
       const diffLbl = (i) => (i < 35 ? "leicht" : i < 65 ? "mittel" : "schwer");
       const nextIdx = (s) => {
-        for (let i = 0; i < S.exams; i++) if (gv(s, i) === null) return i;
+        for (let i = 0; i < s.n; i++) if (gv(s, i) === null) return i;
         return S.exams;
       };
       function selfRows() {
@@ -3132,6 +3146,8 @@
             return false;
           },
           recs = [];
+        const ns = S.subjects.find((x) => x.id === sid).n;
+        if (k >= ns) return err("Dieses Fach hat nur " + ns + " Prüfungen.");
         for (let i = 0; i < k; i++) {
           if (S.selfs.some((r) => r.sid === sid && r.exam === i)) continue;
           const h = $("h" + i).value,
@@ -3737,11 +3753,6 @@
         upd();
       });
       function extra() {
-        document.querySelectorAll("#tb [data-done]").forEach((b) => {
-          const s = S.subjects.find((x) => x.id === b.dataset.done);
-          b.disabled = !!s && !s.done && gr(s).includes(null);
-          b.title = b.disabled ? "Erst möglich, wenn alle Noten eingetragen sind" : "";
-        });
         const sel = $("nS").value;
         $("nS").innerHTML = S.subjects.map((s) => '<option value="' + s.id + '">' + esc(s.name) + "</option>").join("");
         if (S.subjects.some((s) => s.id === sel)) $("nS").value = sel;
@@ -3763,7 +3774,7 @@
         $("sMin").value = MIN; $("sMax").value = MAX; $("sPass").value = PASS;
       }
       const plan = {}; // angenommene Noten für zukünftige Prüfungen
-      const open_ = (s) => [...Array(S.exams).keys()].filter((i) => gv(s, i) === null);
+      const open_ = (s) => [...Array(s.n).keys()].filter((i) => gv(s, i) === null);
       function need() {
         const s = S.subjects.find((x) => x.id === $("nS").value);
         $("nList").innerHTML = !s ? "" : open_(s)
@@ -3784,7 +3795,7 @@
         const half = Math.ceil(T * 2 - 1e-9) / 2; // Zeugnisnoten sind halbe Noten
         let sum = 0, w = 0, rest = 0;
         const free = [], fixed = {};
-        for (let i = 0; i < S.exams; i++) {
+        for (let i = 0; i < s.n; i++) {
           let g = gv(s, i);
           const p = plan[s.id + ":" + i];
           if (g === null && p !== undefined && +p >= MIN && +p <= MAX) g = fixed[i] = +p;
