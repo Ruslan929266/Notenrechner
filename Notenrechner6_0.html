@@ -6,11 +6,17 @@
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
-    <link
-      rel="icon"
-      href="Screenshot 2026-11-05 111538.png"
-      type="image/svg+xml" />
+    <script src="chart.umd.js"></script>
+    <script>
+      // Fehlt chart.umd.js, läuft der Rest trotzdem weiter
+      if (!window.Chart) {
+        window.Chart = function () { this.destroy = () => {}; };
+        document.addEventListener("DOMContentLoaded", () =>
+          document.body.insertAdjacentHTML("afterbegin",
+            '<p class="warn">Diagramme fehlen: Die Datei chart.umd.js muss im selben Ordner wie diese HTML-Datei liegen.</p>'));
+      }
+    </script>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%232e7d5b'/%3E%3Cpath d='M6 17v-5m6 5V7m6 10v-8' stroke='white' stroke-width='3'/%3E%3C/svg%3E" />
     <style>
       :root {
         box-sizing: border-box;
@@ -620,6 +626,23 @@
         background: none;
       }
     </style>
+    <style>
+      body { padding-left: 68px; }
+      #side { position: fixed; top: 0; bottom: 0; left: 0; width: 52px; overflow: hidden auto; z-index: 40;
+        background: var(--card); border-right: 1px solid var(--bd); transition: width .18s;
+        padding: calc(12px + env(safe-area-inset-top, 0px)) 6px 12px; }
+      #side:hover, #side:focus-within { width: 210px; box-shadow: 4px 0 16px rgba(0,0,0,.18); }
+      #side button { display: flex; gap: 12px; align-items: center; width: 100%; white-space: nowrap;
+        border: 0; background: none; border-radius: 8px; padding: 10px 9px; text-align: left; }
+      #side button:hover { background: var(--bg); }
+      #side button[aria-current] { background: var(--ac); color: #fff; }
+      .b:disabled { opacity: 0.4; cursor: not-allowed; border-color: var(--bd); }
+      #side span { opacity: 0; visibility: hidden; }
+      #side:hover span, #side:focus-within span { opacity: 1; visibility: visible; }
+      #side i { font-style: normal; width: 22px; flex: none; text-align: center; }
+      #periodView > .card.off { display: none; }
+      @media (prefers-reduced-motion: reduce) { #side { transition: none; } }
+    </style>
   </head>
   <body>
     <h1>Notenrechner</h1>
@@ -654,7 +677,7 @@
           ><input type="checkbox" id="tot" /> Gesamtbewertung anzeigen</label
         >
         <label class="sw" style="margin-right: 16px"
-          ><input type="checkbox" id="lim" /> Linie bei 4.0 anzeigen</label
+          ><input type="checkbox" id="lim" /> <span id="limT">Linie bei 4.0 anzeigen</span></label
         >
         <div class="chips" id="rchips" style="display: none"></div>
         <div class="chart"><canvas id="cv"></canvas></div>
@@ -740,6 +763,41 @@
       </div>
 
       <div class="card">
+        <h2>Welche Note brauche ich noch?</h2>
+        <div class="row">
+          <label>Fach <select id="nS"></select></label>
+          <label>Ziel-Zeugnisnote <input type="number" id="nT" step="0.5" /></label>
+        </div>
+        <p id="nOut"></p>
+        <div id="nList"></div>
+      </div>
+      <div class="card">
+        <h2>Promotion</h2>
+        <div class="row">
+          <label>Mindestschnitt <input type="number" id="rA" step="0.1" /></label>
+          <label>Max. Mangelpunkte <input type="number" id="rM" step="0.5" /></label>
+          <label>Max. ungenügende Fächer <input type="number" id="rN" step="1" /></label>
+        </div>
+        <p class="hint">Gerechnet mit Zeugnisnoten. Prüfe die Werte mit dem Reglement deiner Schule.</p>
+        <div id="rOut"></div>
+      </div>
+      <div class="card">
+        <h2>Notenskala und Datensicherung</h2>
+        <div class="row">
+          <label>Tiefste Note <input type="number" id="sMin" /></label>
+          <label>Höchste Note <input type="number" id="sMax" /></label>
+          <label>Genügend ab <input type="number" id="sPass" step="0.1" /></label>
+          <button class="b" id="sSave">Skala übernehmen</button>
+        </div>
+        <p class="bad" id="sErr"></p>
+        <div class="row">
+          <button class="b pri" id="exp">Alles exportieren</button>
+          <button class="b" id="imp">Sicherung importieren</button>
+        </div>
+        <input type="file" id="impF" accept=".json,application/json" hidden />
+      </div>
+
+      <div class="card">
         <h2>Presets</h2>
         <p class="hint">
           Ein Preset enthält Fächer, Durchschnitte und die Anzahl Prüfungen (auf
@@ -801,7 +859,7 @@
       const f1 = (v) => (v === null ? "–" : v.toFixed(1));
       const mean = (a) =>
         a.length ? a.reduce((p, c) => p + c, 0) / a.length : null;
-      const cl = (v) => (v === null ? "" : r1(v) >= 4 ? "ok" : "bad");
+      const cl = (v) => (v === null ? "" : r1(v) >= PASS ? "ok" : "bad");
       const css = (v) =>
         getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 
@@ -955,6 +1013,8 @@
       });
       if (R.pid !== "all" && !R.periods.some((p) => p.id === R.pid))
         R.pid = S.id;
+      let { min: MIN, max: MAX, pass: PASS } = R.scale || { min: 1, max: 6, pass: 4 };
+      const STEP = () => (MAX - MIN > 10 ? (MAX - MIN) / 10 : 0.5);
       const save = () => {
         try {
           localStorage.setItem(KEY, JSON.stringify(R));
@@ -981,10 +1041,19 @@
         return v === "" || v == null || isNaN(+v) ? null : r1(v);
       };
       const gr = (s) => Array.from({ length: S.exams }, (_, i) => gv(s, i));
-      const avgS = (s) => mean(gr(s).filter((v) => v !== null));
+      const wt = (s, i) => +((S.meta || {})[s.id + ":" + i] || {}).w || 1;
+      const wavg = (s, ix) => {
+        let p = 0, q = 0;
+        ix.forEach((i) => {
+          const g = gv(s, i);
+          if (g !== null) { p += g * wt(s, i); q += wt(s, i); }
+        });
+        return q ? p / q : null;
+      };
+      const avgS = (s) => wavg(s, [...Array(S.exams).keys()]);
       const zn = (s) => {
         const a = avgS(s);
-        return a === null ? null : Math.round(a * 2) / 2;
+        return a === null ? null : Math.round(a * 2 + 1e-9) / 2;
       };
       const subsOf = (a) =>
         a.subs.map((id) => S.subjects.find((s) => s.id === id)).filter(Boolean);
@@ -998,7 +1067,7 @@
         r1(
           subsOf(a).reduce((p, s) => {
             const z = zn(s);
-            return p + (z !== null && z < 4 ? 4 - z : 0);
+            return p + (z !== null && z < PASS ? PASS - z : 0);
           }, 0),
         );
 
@@ -1186,7 +1255,7 @@
               px += ctx.measureText(it.name + " ").width;
             }
             ctx.font = "700 18px system-ui,sans-serif";
-            ctx.fillStyle = r1(it.avg) >= 4 ? css("--ok") : css("--bad");
+            ctx.fillStyle = r1(it.avg) >= PASS ? css("--ok") : css("--bad");
             ctx.fillText(it.avg.toFixed(1), px, it.y);
           });
           ctx.restore();
@@ -1291,7 +1360,7 @@
         );
         const labels = ix.map((i) => "Prüfung " + (i + 1)),
           gx = (s) => ix.map((i) => gv(s, i)),
-          ax = (s) => mean(gx(s).filter((x) => x !== null));
+          ax = (s) => wavg(s, ix);
         let pool = S.subjects.filter((s) => v.sel.includes(s.id));
         if (polar && pool.length < 2) pool = S.subjects;
         const sel = pool.filter((s) => ax(s) !== null),
@@ -1299,9 +1368,9 @@
           showLim = v.limit !== false;
         const limit = {
           type: "line",
-          label: "Genügend / ungenügend (4.0)",
+          label: "Genügend / ungenügend (" + PASS + ")",
           isLimit: true,
-          data: labels.map(() => 4),
+          data: labels.map(() => PASS),
           borderColor: "rgba(229,57,53,.45)",
           borderWidth: 1.5,
           borderDash: [8, 6],
@@ -1335,9 +1404,9 @@
             plugins: { legend: { display: false } },
             scales: {
               x: {
-                min: 1,
-                max: 6,
-                ticks: { stepSize: 0.5, color: tc },
+                min: MIN,
+                max: MAX,
+                ticks: { stepSize: STEP(), color: tc },
                 grid: { color: gc },
               },
               y: { ticks: { color: tc }, grid: { display: false } },
@@ -1370,8 +1439,8 @@
             });
           if (showLim)
             dr.push({
-              label: "Genügend / ungenügend (4.0)",
-              data: sel.map(() => 4),
+              label: "Genügend / ungenügend (" + PASS + ")",
+              data: sel.map(() => PASS),
               borderColor: "rgba(229,57,53,.45)",
               borderDash: [8, 6],
               borderWidth: 1.5,
@@ -1383,9 +1452,9 @@
             plugins: { legend: { labels: { color: tc } } },
             scales: {
               r: {
-                min: 1,
-                max: 6,
-                ticks: { stepSize: 1, color: tc, backdropColor: "transparent" },
+                min: MIN,
+                max: MAX,
+                ticks: { stepSize: STEP(), color: tc, backdropColor: "transparent" },
                 grid: { color: gc },
                 angleLines: { color: gc },
                 pointLabels: { color: tc },
@@ -1450,14 +1519,14 @@
             plugins: { legend: { labels: { color: tc } } },
             scales: {
               y: {
-                min: 0.5,
-                max: 6.5,
+                min: MIN - STEP(),
+                max: MAX + STEP(),
                 ticks: {
-                  stepSize: 0.5,
+                  stepSize: STEP(),
                   color: (c) =>
                     Number.isInteger(c.tick.value) ? tc : tc + "aa",
                   callback: (q) =>
-                    q < 1 || q > 6
+                    q < MIN || q > MAX
                       ? ""
                       : Number.isInteger(q)
                         ? q
@@ -1656,15 +1725,15 @@
             )
             .join("") +
           "</div>";
-        const fail = inc.filter((s) => zn(s) < 4),
-          sur = inc.filter((s) => zn(s) > 4);
+        const fail = inc.filter((s) => zn(s) < PASS),
+          sur = inc.filter((s) => zn(s) > PASS);
         if (!fail.length)
           h +=
             '<p class="ok"><b>Kein geprüftes Fach ist ungenügend – nichts zu kompensieren.</b></p>';
         else {
           let tm = 0;
           fail.forEach((s) => {
-            const m = 4 - zn(s);
+            const m = PASS - zn(s);
             tm += m;
             h +=
               '<div class="kc"><b>' +
@@ -1678,7 +1747,7 @@
                 ? "<ul>" +
                   sur
                     .map((o) => {
-                      const p = zn(o) - 4;
+                      const p = zn(o) - PASS;
                       return (
                         "<li>" +
                         esc(o.name) +
@@ -1698,7 +1767,7 @@
                 : '<ul><li class="bad">Kein Fach über 4 vorhanden</li></ul>') +
               "</div>";
           });
-          const tp = sur.reduce((p, s) => p + zn(s) - 4, 0);
+          const tp = sur.reduce((p, s) => p + zn(s) - PASS, 0);
           h +=
             '<p class="verd ' +
             (tp >= tm ? "ok" : "bad") +
@@ -1735,6 +1804,8 @@
       /* ---------- Tabelle ---------- */
       function table() {
         const n = S.exams;
+        // unvollständige Fächer können nicht abgeschlossen bleiben
+        S.subjects.forEach((s) => { if (s.done && gr(s).includes(null)) s.done = false; });
         $("exN").textContent = n;
         $("th").innerHTML =
           '<tr><th class="nm">Fach</th>' +
@@ -1750,19 +1821,22 @@
               s.color +
               '"></i>' +
               esc(s.name) +
-              "</td>" +
+              '<br><button class="b" data-done="' + s.id + '">' +
+              (s.done ? "✔ Abgeschlossen – öffnen" : "Fach abschliessen") +
+              "</button></td>" +
               Array.from(
                 { length: n },
                 (_, i) =>
-                  '<td><input type="number" step="0.1" min="1" max="6" data-s="' +
+                  '<td><input type="number" step="0.1" min="' + MIN + '" max="' + MAX + '" data-s="' +
                   s.id +
                   '" data-i="' +
                   i +
                   '" value="' +
                   (gv(s, i) ?? "") +
                   '"' +
-                  (S.locked ? " readonly" : "") +
+                  (S.locked || s.done ? " readonly" : "") +
                   ">" +
+                  wsel(s, i) +
                   metaCap(s, i) +
                   "</td>",
               ).join("") +
@@ -1783,6 +1857,10 @@
         if (!el.dataset.s || S.locked) return;
         const s = S.subjects.find((x) => x.id === el.dataset.s),
           i = +el.dataset.i;
+        if (s.done) return;
+        const bad = el.value !== "" && (+el.value < MIN || +el.value > MAX);
+        el.style.borderColor = bad ? "var(--bad)" : "";
+        if (bad) return;
         while (s.g.length <= i) s.g.push("");
         s.g[i] = el.value === "" ? "" : r1(el.value);
         upd();
@@ -1792,8 +1870,21 @@
         if (!el.dataset.s) return;
         const s = S.subjects.find((x) => x.id === el.dataset.s);
         el.value = gv(s, +el.dataset.i) ?? "";
+        el.style.borderColor = "";
       };
       $("tb").onclick = (e) => {
+        const dn = e.target.closest("button[data-done]");
+        if (dn) {
+          const s = S.subjects.find((x) => x.id === dn.dataset.done);
+          if (!s.done && gr(s).includes(null)) {
+            modal("Noch nicht vollständig", "<p>Trage zuerst alle Noten dieses Fachs ein.</p>", [{ t: "OK" }]);
+            return;
+          }
+          s.done = !s.done;
+          table();
+          upd();
+          return;
+        }
         const ed = e.target.closest("button[data-ed]");
         if (ed) {
           renameExam(ed.dataset.ed);
@@ -1824,7 +1915,7 @@
             m.className = "";
           } else {
             const zz = zn(s),
-              p = r1(4 - zz);
+              p = r1(Math.max(0, PASS - zz));
             m.textContent = p.toFixed(1);
             m.className = p > 0 ? "bad" : "ok";
           }
@@ -1872,7 +1963,7 @@
             {
               t: "Nur Noten löschen",
               fn: () => {
-                S.subjects.forEach((s) => (s.g = []));
+                S.subjects.forEach((s) => { s.g = []; s.done = false; });
                 S.meta = {};
                 table();
                 upd();
@@ -2372,7 +2463,7 @@
             mangel: r1(
               S.subjects.reduce((q, s) => {
                 const z = zn(s);
-                return q + (z !== null && z < 4 ? 4 - z : 0);
+                return q + (z !== null && z < PASS ? PASS - z : 0);
               }, 0),
             ),
             avgs: Object.fromEntries(S.avgs.map((a) => [a.name, avgA(a)])),
@@ -2465,8 +2556,8 @@
           borderDash: k[0] === "a" ? [6, 4] : [],
         }));
         ds.push({
-          label: "Genügend / ungenügend (4.0)",
-          data: labels.map(() => 4),
+          label: "Genügend / ungenügend (" + PASS + ")",
+          data: labels.map(() => PASS),
           borderColor: "rgba(229,57,53,.45)",
           borderWidth: 1.5,
           borderDash: [8, 6],
@@ -2482,14 +2573,14 @@
             animation: false,
             scales: {
               y: {
-                min: 0.5,
-                max: 6.5,
+                min: MIN - STEP(),
+                max: MAX + STEP(),
                 ticks: {
-                  stepSize: 0.5,
+                  stepSize: STEP(),
                   color: (c) =>
                     Number.isInteger(c.tick.value) ? tc : tc + "aa",
                   callback: (q) =>
-                    q < 1 || q > 6
+                    q < MIN || q > MAX
                       ? ""
                       : Number.isInteger(q)
                         ? q
@@ -2615,7 +2706,7 @@
         );
       }
       function lockUI() {
-        $("lockB").textContent = S.locked ? "🔒 Gesperrt" : "🔓 Entsperrt";
+        $("lockB").textContent = S.locked ? "Gesperrt" : "Entsperrt";
       }
       $("lockB").onclick = () => {
         S.locked = !S.locked;
@@ -2648,14 +2739,14 @@
           "</select></label>" +
           '<label class="fl2">Name (Testthema)<input type="text" id="cN" maxlength="40" placeholder="z. B. Vokabeltest Unit 3"></label>' +
           '<div class="seg"><label><input type="radio" name="cm" value="n" checked> Note direkt eingeben</label><label><input type="radio" name="cm" value="p"> Aus Punkten berechnen</label></div>' +
-          '<div id="cNote"><label class="fl2">Note (1–6)<input type="number" id="cG" step="0.1" min="1" max="6"></label></div>' +
-          '<div id="cPts" style="display:none"><label class="fl2">Maximale Punktzahl<input type="number" id="cMax" step="0.5" min="0"></label><label class="fl2">Erreichte Punktzahl<input type="number" id="cGot" step="0.5" min="0"></label><p class="hint">Note = erreichte Punkte ÷ maximale Punkte × 5 + 1 → <b id="cPrev">–</b></p></div><p class="bad" id="cErr"></p>';
+          '<div id="cNote"><label class="fl2">Note (' + MIN + "–" + MAX + ')<input type="number" id="cG" step="0.1" min="' + MIN + '" max="' + MAX + '"></label></div>' +
+          '<div id="cPts" style="display:none"><label class="fl2">Maximale Punktzahl<input type="number" id="cMax" step="0.5" min="0"></label><label class="fl2">Erreichte Punktzahl<input type="number" id="cGot" step="0.5" min="0"></label><p class="hint">Note = erreichte Punkte ÷ maximale Punkte × ' + (MAX - MIN) + ' + ' + MIN + ' → <b id="cPrev">–</b></p></div><p class="bad" id="cErr"></p>';
         const mode = () =>
           document.querySelector('input[name="cm"]:checked').value;
         const pts = () => {
           const mx = +$("cMax").value;
           return mx > 0 && $("cGot").value !== ""
-            ? clamp(r1((+$("cGot").value / mx) * 5 + 1), 1, 6)
+            ? clamp(r1((+$("cGot").value / mx) * (MAX - MIN) + MIN), MIN, MAX)
             : null;
         };
         modal("Note erfassen", body, [
@@ -2670,9 +2761,9 @@
               let g;
               if (mode() === "n") {
                 g = $("cG").value === "" ? null : r1($("cG").value);
-                if (g === null || g < 1 || g > 6) {
+                if (g === null || g < MIN || g > MAX) {
                   $("cErr").textContent =
-                    "Bitte eine Note zwischen 1 und 6 eingeben.";
+                    "Bitte eine Note zwischen " + MIN + " und " + MAX + " eingeben.";
                   return false;
                 }
               } else {
@@ -2686,9 +2777,13 @@
                 m.got = +$("cGot").value;
               }
               const s = S.subjects.find((x) => x.id === sid);
+              if (s.done || S.locked) {
+                $("cErr").textContent = "Fach abgeschlossen oder Tabelle gesperrt.";
+                return false;
+              }
               while (s.g.length <= ei) s.g.push("");
               s.g[ei] = g;
-              S.meta[sid + ":" + ei] = m;
+              S.meta[sid + ":" + ei] = Object.assign({}, S.meta[sid + ":" + ei], m);
               table();
               upd();
             },
@@ -2770,7 +2865,7 @@
             .filter((x) => x.id !== sid)
             .map(avgS)
             .filter((x) => x !== null);
-          base = oa.length ? mean(oa) : 4;
+          base = oa.length ? mean(oa) : PASS;
           fallback = true;
         }
         const ot = rows.filter((r) => r.type === type).map((r) => r.actual);
@@ -2797,7 +2892,7 @@
           de = -0.25 * (diff - dm);
         const br = rows.filter((r) => hasV(r.exp)).map((r) => r.actual - r.exp),
           bias = br.length ? 0.5 * mean(br) * (br.length / (br.length + 2)) : 0;
-        const note = r1(clamp(base + te + he + de + bias, 1, 6));
+        const note = r1(clamp(base + te + he + de + bias, MIN, MAX));
         const sd =
             hist.length > 1
               ? Math.sqrt(mean(hist.map((q) => (q - mean(hist)) ** 2)))
@@ -2809,8 +2904,8 @@
           );
         return {
           note,
-          low: r1(clamp(note - half, 1, 6)),
-          high: r1(clamp(note + half, 1, 6)),
+          low: r1(clamp(note - half, MIN, MAX)),
+          high: r1(clamp(note + half, MIN, MAX)),
           base,
           te,
           he,
@@ -2819,8 +2914,8 @@
           n: rows.length,
           fallback,
           need:
-            note < 4
-              ? hours + Math.min(3, (4 - note) / Math.max(slope, 0.2))
+            note < PASS
+              ? hours + Math.min(3, (PASS - note) / Math.max(slope, 0.2))
               : null,
         };
       }
@@ -2887,8 +2982,8 @@
               " Selbstbewertungen), die Schätzung ist ungenau"
             : "") +
           "</p>" +
-          (r.note < 4
-            ? '<p class="warn">⚠ Voraussichtlich ungenügend. Du musst dich besser vorbereiten: ' +
+          (r.note < PASS
+            ? '<p class="warn">Voraussichtlich ungenügend. Du musst dich besser vorbereiten: ' +
               needTxt(r, p.hours) +
               " und übe gezielt die schwachen Themen.</p>"
             : "") +
@@ -3005,13 +3100,13 @@
             v("h" + i, "") +
             '"></label><label class="fl2">Erwartete Note<input type="number" id="x' +
             i +
-            '" min="1" max="6" step="0.1" value="' +
+            '" min="' + MIN + '" max="' + MAX + '" step="0.1" value="' +
             v("x" + i, "") +
             '"></label><label class="fl2">Erhaltene Note' +
             (g !== null ? " (aus der Tabelle)" : "") +
             '<input type="number" id="a' +
             i +
-            '" min="1" max="6" step="0.1" value="' +
+            '" min="' + MIN + '" max="' + MAX + '" step="0.1" value="' +
             (g !== null ? g : v("a" + i, "")) +
             '"' +
             (g !== null ? " readonly" : "") +
@@ -3046,17 +3141,17 @@
             return err(
               "Prüfung " + (i + 1) + ": Bitte die investierte Zeit eingeben.",
             );
-          if (x === "" || +x < 1 || +x > 6)
+          if (x === "" || +x < MIN || +x > MAX)
             return err(
               "Prüfung " +
                 (i + 1) +
-                ": Bitte die erwartete Note (1–6) eingeben.",
+                ": Bitte die erwartete Note im gültigen Bereich eingeben.",
             );
-          if (a === "" || +a < 1 || +a > 6)
+          if (a === "" || +a < MIN || +a > MAX)
             return err(
               "Prüfung " +
                 (i + 1) +
-                ": Bitte die erhaltene Note (1–6) eingeben.",
+                ": Bitte die erhaltene Note im gültigen Bereich eingeben.",
             );
           recs.push({
             id: uid(),
@@ -3130,7 +3225,7 @@
             arr.forEach((d, i) => {
               const cx =
                   x.getPixelForValue(d.k) + (i - (arr.length - 1) / 2) * STEP,
-                col = d.note >= 4 ? okc : badc;
+                col = d.note >= PASS ? okc : badc;
               const yl = y.getPixelForValue(d.low),
                 yh = y.getPixelForValue(d.high),
                 yo = y.getPixelForValue(d.open),
@@ -3290,8 +3385,8 @@
             };
           });
         ds.push({
-          label: "Genügend / ungenügend (4.0)",
-          data: labels.map(() => 4),
+          label: "Genügend / ungenügend (" + PASS + ")",
+          data: labels.map(() => PASS),
           borderColor: "rgba(229,57,53,.45)",
           borderWidth: 1.5,
           borderDash: [8, 6],
@@ -3315,14 +3410,14 @@
             plugins: { legend: { display: false } },
             scales: {
               y: {
-                min: 0.5,
-                max: 6.5,
+                min: MIN - STEP(),
+                max: MAX + STEP(),
                 ticks: {
-                  stepSize: 0.5,
+                  stepSize: STEP(),
                   color: (c) =>
                     Number.isInteger(c.tick.value) ? tc : tc + "aa",
                   callback: (q) =>
-                    q < 1 || q > 6
+                    q < MIN || q > MAX
                       ? ""
                       : Number.isInteger(q)
                         ? q
@@ -3493,12 +3588,12 @@
           '<label class="fl2">Investierte Zeit (Stunden)<input type="number" id="eH" min="0" step="0.5" value="' +
           (+r.hours || 0) +
           '"></label>' +
-          '<label class="fl2">Erwartete Note<input type="number" id="eX" min="1" max="6" step="0.1" value="' +
+          '<label class="fl2">Erwartete Note<input type="number" id="eX" min="' + MIN + '" max="' + MAX + '" step="0.1" value="' +
           (hasV(r.exp) ? r.exp : "") +
           '"></label>' +
           '<label class="fl2">Erhaltene Note' +
           (g !== null ? " (aus der Tabelle)" : "") +
-          '<input type="number" id="eA" min="1" max="6" step="0.1" value="' +
+          '<input type="number" id="eA" min="' + MIN + '" max="' + MAX + '" step="0.1" value="' +
           (g !== null ? g : hasV(r.actual) ? r.actual : "") +
           '"' +
           (g !== null ? " readonly" : "") +
@@ -3518,10 +3613,10 @@
                 };
               if (h === "" || +h < 0)
                 return err("Bitte die investierte Zeit eingeben.");
-              if (x === "" || +x < 1 || +x > 6)
-                return err("Bitte die erwartete Note (1–6) eingeben.");
-              if (a === "" || +a < 1 || +a > 6)
-                return err("Bitte die erhaltene Note (1–6) eingeben.");
+              if (x === "" || +x < MIN || +x > MAX)
+                return err("Bitte die erwartete Note im gültigen Bereich eingeben.");
+              if (a === "" || +a < MIN || +a > MAX)
+                return err("Bitte die erhaltene Note im gültigen Bereich eingeben.");
               Object.assign(r, {
                 type: $("eT").value,
                 diff: +$("eD").value,
@@ -3627,6 +3722,148 @@
         e.preventDefault();
       };
 
+      /* ---------- Gewicht, Zielnote, Promotion, Skala, Sicherung ---------- */
+      function wsel(s, i) {
+        return '<br><small>×<input type="number" min="0.01" step="any" title="Gewichtung" style="width:54px;font-size:.75rem;padding:1px 4px" data-w="' +
+          s.id + ":" + i + '" value="' + wt(s, i) + '"' + (S.locked || s.done ? " readonly" : "") + "></small>";
+      }
+      $("tb").addEventListener("change", (e) => {
+        const k = e.target.dataset.w;
+        if (!k || e.target.readOnly) return;
+        let w = +e.target.value;
+        if (!(w > 0)) w = 1; // leer oder ungültig: normal gewichten
+        e.target.value = w;
+        S.meta[k] = Object.assign({}, S.meta[k], { w });
+        upd();
+      });
+      function extra() {
+        document.querySelectorAll("#tb [data-done]").forEach((b) => {
+          const s = S.subjects.find((x) => x.id === b.dataset.done);
+          b.disabled = !!s && !s.done && gr(s).includes(null);
+          b.title = b.disabled ? "Erst möglich, wenn alle Noten eingetragen sind" : "";
+        });
+        const sel = $("nS").value;
+        $("nS").innerHTML = S.subjects.map((s) => '<option value="' + s.id + '">' + esc(s.name) + "</option>").join("");
+        if (S.subjects.some((s) => s.id === sel)) $("nS").value = sel;
+        need();
+        const rl = R.rules || { avg: PASS, mp: 2, n: 2 };
+        $("rA").value = rl.avg; $("rM").value = rl.mp; $("rN").value = rl.n;
+        $("rOut").innerHTML = S.avgs
+          .map((a) => {
+            const z = subsOf(a).map(zn).filter((x) => x !== null);
+            if (!z.length) return "<p><b>" + esc(a.name) + "</b>: noch keine Noten</p>";
+            const m = mean(z), mp = mangelA(a), n = z.filter((x) => x < PASS).length;
+            const ok = m >= rl.avg - 1e-9 && mp <= rl.mp && n <= rl.n;
+            return '<p class="' + (ok ? "ok" : "bad") + '"><b>' + esc(a.name) + ": " +
+              (ok ? "bestanden ✓" : "nicht bestanden ✗") + "</b> · Schnitt " + m.toFixed(2) +
+              " · Mangelpunkte " + mp + " · ungenügend " + n + "</p>";
+          })
+          .join("");
+        $("limT").textContent = "Linie bei " + PASS + " anzeigen";
+        $("sMin").value = MIN; $("sMax").value = MAX; $("sPass").value = PASS;
+      }
+      const plan = {}; // angenommene Noten für zukünftige Prüfungen
+      const open_ = (s) => [...Array(S.exams).keys()].filter((i) => gv(s, i) === null);
+      function need() {
+        const s = S.subjects.find((x) => x.id === $("nS").value);
+        $("nList").innerHTML = !s ? "" : open_(s)
+          .map((i) => {
+            const k = s.id + ":" + i, name = (S.meta[k] || {}).name || "Prüfung " + (i + 1);
+            return '<div class="pl"><span>' + esc(name) + " (×" + wt(s, i) + ')</span><span class="row">' +
+              '<label>Angenommene Note <input type="number" step="0.1" style="width:80px" data-p="' + k +
+              '" value="' + (plan[k] ?? "") + '"></label><b id="np' + i + '" style="min-width:150px"></b></span></div>';
+          })
+          .join("");
+        calcNeed();
+      }
+      function calcNeed() {
+        const s = S.subjects.find((x) => x.id === $("nS").value);
+        const out = (t) => ($("nOut").textContent = t);
+        if (!s) return out("Lege zuerst ein Fach an.");
+        const T = $("nT").value === "" ? PASS : +$("nT").value;
+        const half = Math.ceil(T * 2 - 1e-9) / 2; // Zeugnisnoten sind halbe Noten
+        let sum = 0, w = 0, rest = 0;
+        const free = [], fixed = {};
+        for (let i = 0; i < S.exams; i++) {
+          let g = gv(s, i);
+          const p = plan[s.id + ":" + i];
+          if (g === null && p !== undefined && +p >= MIN && +p <= MAX) g = fixed[i] = +p;
+          if (g === null) { rest += wt(s, i); free.push(i); }
+          else { sum += g * wt(s, i); w += wt(s, i); }
+        }
+        if (!open_(s).length) return out("Alle Prüfungen sind eingetragen. Zeugnisnote: " + f1(zn(s)));
+        const x = rest ? Math.ceil((((half - 0.25) * (w + rest) - sum) / rest) * 10 - 1e-6) / 10 : null;
+        const val = x === null ? null : Math.max(MIN, x);
+        open_(s).forEach((i) => {
+          const el = $("np" + i);
+          el.textContent = i in fixed ? "angenommen" : val > MAX ? "nicht erreichbar" : "mindestens " + val.toFixed(1);
+          el.className = i in fixed ? "" : val > MAX ? "bad" : "ok";
+        });
+        if (!free.length)
+          return out("Mit den angenommenen Noten erhältst du die Zeugnisnote " + (Math.round((sum / w) * 2 + 1e-9) / 2) + " (Ziel: " + half + ").");
+        if (x > MAX) return out("Die Zeugnisnote " + half + " ist so nicht mehr erreichbar.");
+        if (x <= MIN) return out("Die Zeugnisnote " + half + " hast du damit sicher.");
+        out("Für die Zeugnisnote " + half + " brauchst du " + (free.length === 1 ? "in der letzten offenen Prüfung" : "in jeder der " + free.length + " offenen Prüfungen") + " mindestens " + x.toFixed(1) + " (oder diesen Schnitt).");
+      }
+      $("nList").oninput = (e) => {
+        const k = e.target.dataset.p;
+        if (!k) return;
+        if (e.target.value === "") delete plan[k];
+        else plan[k] = e.target.value;
+        calcNeed();
+      };
+      $("nS").onchange = need;
+      $("nT").oninput = calcNeed;
+      ["rA", "rM", "rN"].forEach((id) => ($(id).onchange = () => {
+        R.rules = { avg: +$("rA").value, mp: +$("rM").value, n: +$("rN").value };
+        upd();
+      }));
+      $("sSave").onclick = () => {
+        const a = $("sMin").value, b = $("sMax").value, c = $("sPass").value;
+        const err = (t) => ($("sErr").textContent = t);
+        if (a === "" || b === "" || c === "" || !(+a < +b && +c >= +a && +c <= +b))
+          return err("Es muss gelten: tiefste < höchste Note, «Genügend ab» dazwischen.");
+        const outside = R.periods.some((p) => p.subjects.some((s) =>
+          s.g.some((g) => g !== "" && g != null && (+g < +a || +g > +b))));
+        if (outside) return err("Einige gespeicherte Noten liegen ausserhalb dieser Skala. Bitte zuerst anpassen.");
+        err("");
+        [MIN, MAX, PASS] = [+a, +b, +c];
+        R.scale = { min: MIN, max: MAX, pass: PASS };
+        R.rules = Object.assign({ mp: 2, n: 2 }, R.rules, { avg: PASS });
+        table();
+        upd();
+      };
+      $("exp").onclick = () =>
+        saveFile("Notenrechner-Sicherung", JSON.stringify({ format: "notenrechner-backup", data: R, presets: lib() }, null, 2));
+      $("imp").onclick = () => $("impF").click();
+      $("impF").onchange = async (e) => {
+        const f = e.target.files[0];
+        e.target.value = "";
+        if (!f) return;
+        let o;
+        try {
+          // IDs und Farben prüfen, da sie ungefiltert ins HTML kommen
+          o = JSON.parse(await f.text(), (k, v) => {
+            if ((k === "id" && !/^\w+$/.test(v)) || (k === "color" && !/^#[0-9a-f]{6}$/i.test(v))) throw 0;
+            return v;
+          });
+          if (o.format !== "notenrechner-backup" || !o.data.periods.length) throw 0;
+        } catch (x) {
+          modal("Import", "<p>Das ist keine gültige Sicherungsdatei.</p>", [{ t: "OK" }]);
+          return;
+        }
+        modal("Sicherung importieren", "<p>Alle aktuellen Daten werden ersetzt.</p>", [
+          { t: "Abbrechen" },
+          { t: "Importieren", cls: "pri", fn: () => {
+            try {
+              localStorage.setItem(KEY, JSON.stringify(o.data));
+              saveLib(o.presets || []);
+              location.reload();
+            } catch (x) {}
+          } },
+        ]);
+      };
+
       /* ---------- Start ---------- */
       function upd() {
         sync();
@@ -3648,6 +3885,7 @@
         komp();
         lockUI();
         selfRender();
+        extra();
       }
       $("ctype").innerHTML = VT.map(
         ([k, t]) => '<option value="' + k + '">' + t + "</option>",
@@ -3659,6 +3897,31 @@
         "change",
         draw,
       );
+    </script>
+    <nav id="side" aria-label="Hauptmenü"></nav>
+    <script>
+      {
+        // Reihenfolge der Karten in #periodView
+        const cardPage = ["dash", "dash", "noten", "prog", "ziel", "promo", "einst", "preset"];
+        const pages = [["dash", "M4 20V11M10 20V4M16 20v-7M22 20H2", "Dashboard"], ["noten", "M4 20h4L19 9l-4-4L4 16zM13 7l4 4", "Noten"], ["prog", "M3 17l6-6 4 4 8-8M15 7h6v6", "Prognose"],
+          ["ziel", "M12 3a9 9 0 100 18 9 9 0 000-18zm0 5a4 4 0 100 8 4 4 0 000-8z", "Zielnote"], ["promo", "M2 9l10-5 10 5-10 5zM6 11v5c3 3 9 3 12 0v-5", "Promotion"], ["preset", "M3 6h6l2 3h10v10H3z", "Presets"], ["einst", "M4 7h10m4 0h2M4 17h2m4 0h10M16 5v4M8 15v4", "Einstellungen"]];
+        const show = (pg) => {
+          if (R.pid === "all" || R.pid === "years") setPeriod(R.cur);
+          [...$("periodView").children].forEach((c, i) => c.classList.toggle("off", cardPage[i] !== pg));
+          [...$("side").children].forEach((b) =>
+            b.dataset.pg === pg ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
+          upd(); // Diagramme in der nun sichtbaren Karte neu zeichnen
+          scrollTo(0, 0);
+        };
+        $("side").innerHTML = pages
+          .map(([id, icon, t]) => '<button data-pg="' + id + '" title="' + t + '"><i><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + icon + '"/></svg></i><span>' + t + "</span></button>")
+          .join("");
+        $("side").onclick = (e) => {
+          const b = e.target.closest("button");
+          if (b) { show(b.dataset.pg); b.blur(); }
+        };
+        show("dash");
+      }
     </script>
   </body>
 </html>
