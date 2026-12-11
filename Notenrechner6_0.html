@@ -16502,8 +16502,8 @@
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
     <script>
       // Diese zwei Werte aus deinem Supabase-Projekt eintragen:
-      const SUPABASE_URL = "https://jbyuqtmmdrnxgcoabthr.supabase.co/rest/v1/";
-      const SUPABASE_KEY = "sb_publishable_Yr0BpXAbiAx7iIFkVHNUgA_pjoLhNnA"; // öffentlicher Schlüssel (anon / publishable), NIE der geheime
+      const SUPABASE_URL = "";
+      const SUPABASE_KEY = ""; // öffentlicher Schlüssel (anon / publishable), NIE der geheime
 
       if (SUPABASE_URL && SUPABASE_KEY)
         (async () => {
@@ -16511,7 +16511,7 @@
           gate.style.cssText =
             "position:fixed;inset:0;z-index:100;background:var(--bg);display:grid;place-items:center";
           gate.innerHTML =
-            '<div class="card" style="width:min(320px,90vw)"><h2>Notenrechner</h2>' +
+            '<div class="card" style="width:min(320px,90vw)"><h2>Notenrechner</h2><small>Version 3</small>' +
             '<p id="aMsg">Laden…</p><div id="aForm" hidden>' +
             '<p><label>E-Mail <input type="email" id="aMail" autocomplete="username"></label></p>' +
             '<p><label>Passwort <input type="password" id="aPw" autocomplete="current-password"></label></p>' +
@@ -16520,7 +16520,19 @@
           const msg = (t) => ($("aMsg").textContent = t);
           if (!window.supabase)
             return msg("Keine Verbindung. Bitte Seite neu laden.");
-          const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+          let db;
+          try {
+            // nur die Basisadresse verwenden, auch wenn mehr kopiert wurde
+            db = supabase.createClient(
+              new URL(SUPABASE_URL.trim()).origin,
+              SUPABASE_KEY.trim(),
+            );
+          } catch (e) {
+            return msg(
+              "SUPABASE_URL oder SUPABASE_KEY ist falsch eingetragen: " +
+                e.message,
+            );
+          }
           const {
             data: { session },
           } = await db.auth.getSession();
@@ -16528,17 +16540,43 @@
             msg("Bitte anmelden. Passwort: mindestens 6 Zeichen.");
             $("aForm").hidden = false;
             const go = async (fn) => {
-              const { data, error } = await db.auth[fn]({
-                email: $("aMail").value.trim(),
-                password: $("aPw").value,
-              });
-              if (error) return msg(error.message);
-              if (!data.session)
-                return msg("Bitte bestätige zuerst deine E-Mail.");
-              location.reload();
+              const email = $("aMail").value.trim(),
+                password = $("aPw").value;
+              if (!email || password.length < 6)
+                return msg(
+                  "Bitte E-Mail und ein Passwort mit mindestens 6 Zeichen eingeben.",
+                );
+              msg("Bitte warten…");
+              try {
+                const { data, error } = await db.auth[fn]({ email, password });
+                if (error) {
+                  const t = error.message;
+                  if (/invalid login/i.test(t))
+                    return msg(
+                      "E-Mail oder Passwort falsch. Neu hier? Dann auf «Registrieren» klicken.",
+                    );
+                  if (/already registered/i.test(t))
+                    return msg(
+                      "Diese E-Mail ist schon registriert. Bitte «Anmelden».",
+                    );
+                  return msg("Fehler: " + t);
+                }
+                if (!data.session)
+                  return msg(
+                    "Konto angelegt, aber noch nicht bestätigt. Prüfe deine E-Mails.",
+                  );
+                if (!(await db.auth.getSession()).data.session)
+                  return msg("Der Browser kann die Anmeldung nicht speichern.");
+                location.reload();
+              } catch (e) {
+                msg("Fehler: " + e.message);
+              }
             };
             $("aIn").onclick = () => go("signInWithPassword");
             $("aUp").onclick = () => go("signUp");
+            $("aPw").onkeydown = (e) => {
+              if (e.key === "Enter") go("signInWithPassword");
+            };
             return;
           }
           const uid_ = session.user.id;
