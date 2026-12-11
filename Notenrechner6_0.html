@@ -16510,12 +16510,39 @@
           const gate = document.createElement("div");
           gate.style.cssText =
             "position:fixed;inset:0;z-index:100;background:var(--bg);display:grid;place-items:center";
+          const field = (id, text, type, ac, reg) =>
+            "<p" +
+            (reg ? ' class="reg" hidden' : "") +
+            "><label>" +
+            text +
+            '<br><input type="' +
+            type +
+            '" id="' +
+            id +
+            '" autocomplete="' +
+            ac +
+            '" style="width:100%"></label></p>';
           gate.innerHTML =
-            '<div class="card" style="width:min(320px,90vw)"><h2>Notenrechner</h2><small>Version 3</small>' +
+            '<div class="card" style="width:min(320px,90vw);max-height:95%;overflow:auto"><h2 id="aT">Anmelden</h2>' +
             '<p id="aMsg">Laden…</p><div id="aForm" hidden>' +
-            '<p><label>E-Mail <input type="email" id="aMail" autocomplete="username"></label></p>' +
-            '<p><label>Passwort <input type="password" id="aPw" autocomplete="current-password"></label></p>' +
-            '<button class="b pri" id="aIn">Anmelden</button> <button class="b" id="aUp">Registrieren</button></div></div>';
+            field("aName", "Benutzername", "text", "nickname", true) +
+            field("aMail", "E-Mail", "email", "username") +
+            field(
+              "aPw",
+              "Passwort (mind. 6 Zeichen)",
+              "password",
+              "current-password",
+            ) +
+            field(
+              "aSchool",
+              "Welche Schule besuchst du?",
+              "text",
+              "organization",
+              true,
+            ) +
+            '<button class="b pri" id="aGo" style="width:100%">Anmelden</button>' +
+            '<p><span id="aQ">Noch kein Konto angelegt?</span> <a href="#" id="aSw">Registrieren</a></p>' +
+            "<small>Version 4</small></div></div>";
           document.body.append(gate);
           const msg = (t) => ($("aMsg").textContent = t);
           if (!window.supabase)
@@ -16537,23 +16564,47 @@
             data: { session },
           } = await db.auth.getSession();
           if (!session) {
-            msg("Bitte anmelden. Passwort: mindestens 6 Zeichen.");
+            msg("");
+            let reg = false;
+            $("aSw").onclick = (e) => {
+              e.preventDefault();
+              reg = !reg;
+              gate.querySelectorAll(".reg").forEach((x) => (x.hidden = !reg));
+              $("aT").textContent = $("aGo").textContent = reg
+                ? "Registrieren"
+                : "Anmelden";
+              $("aQ").textContent = reg
+                ? "Schon ein Konto?"
+                : "Noch kein Konto angelegt?";
+              $("aSw").textContent = reg ? "Anmelden" : "Registrieren";
+              msg("");
+            };
             $("aForm").hidden = false;
-            const go = async (fn) => {
+            const go = async () => {
               const email = $("aMail").value.trim(),
                 password = $("aPw").value;
               if (!email || password.length < 6)
                 return msg(
                   "Bitte E-Mail und ein Passwort mit mindestens 6 Zeichen eingeben.",
                 );
+              const username = $("aName").value.trim(),
+                school = $("aSchool").value.trim();
+              if (reg && (!username || !school))
+                return msg("Bitte auch Benutzername und Schule ausfüllen.");
               msg("Bitte warten…");
               try {
-                const { data, error } = await db.auth[fn]({ email, password });
+                const { data, error } = reg
+                  ? await db.auth.signUp({
+                      email,
+                      password,
+                      options: { data: { username, school } },
+                    })
+                  : await db.auth.signInWithPassword({ email, password });
                 if (error) {
                   const t = error.message;
                   if (/invalid login/i.test(t))
                     return msg(
-                      "E-Mail oder Passwort falsch. Neu hier? Dann auf «Registrieren» klicken.",
+                      "E-Mail oder Passwort falsch. Neu hier? Dann unten auf «Registrieren» klicken.",
                     );
                   if (/already registered/i.test(t))
                     return msg(
@@ -16572,10 +16623,9 @@
                 msg("Fehler: " + e.message);
               }
             };
-            $("aIn").onclick = () => go("signInWithPassword");
-            $("aUp").onclick = () => go("signUp");
-            $("aPw").onkeydown = (e) => {
-              if (e.key === "Enter") go("signInWithPassword");
+            $("aGo").onclick = go;
+            $("aForm").onkeydown = (e) => {
+              if (e.key === "Enter" && e.target.tagName === "INPUT") go();
             };
             return;
           }
@@ -16630,8 +16680,100 @@
           };
           gate.remove();
           setInterval(sync, 3000);
-          const out = document.createElement("button");
-          out.innerHTML = "<i>⎋</i><span>Abmelden</span>";
+          const menu = (text, d) => {
+            const btn = document.createElement("button");
+            btn.title = text;
+            btn.innerHTML =
+              '<i><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' +
+              d +
+              '"/></svg></i><span>' +
+              text +
+              "</span>";
+            $("side").append(btn);
+            return btn;
+          };
+          let meta = session.user.user_metadata || {};
+          const say = (t, text) =>
+            modal(t, "<p>" + esc(text) + "</p>", [{ t: "OK" }]);
+          menu(
+            "Mein Konto",
+            "M12 4a4 4 0 100 8 4 4 0 000-8zM4 21c0-4 4-6 8-6s8 2 8 6",
+          ).onclick = (e) => {
+            e.stopPropagation();
+            modal(
+              "Mein Konto",
+              "<p>" +
+                esc(session.user.email) +
+                "</p>" +
+                '<p><label>Benutzername <input id="kName" value="' +
+                esc(meta.username || "").replace(/"/g, "&quot;") +
+                '"></label></p>' +
+                '<p><label>Schule <input id="kSchool" value="' +
+                esc(meta.school || "").replace(/"/g, "&quot;") +
+                '"></label></p>',
+              [
+                { t: "Abbrechen" },
+                {
+                  t: "Speichern",
+                  cls: "pri",
+                  fn: () => {
+                    const data = {
+                      username: $("kName").value.trim(),
+                      school: $("kSchool").value.trim(),
+                    };
+                    db.auth.updateUser({ data }).then(({ error }) => {
+                      if (error)
+                        return say(
+                          "Mein Konto",
+                          "Speichern fehlgeschlagen: " + error.message,
+                        );
+                      meta = data;
+                    });
+                  },
+                },
+              ],
+            );
+          };
+          let draft = "";
+          const feedback = () =>
+            modal(
+              "Feedback",
+              '<p>Was gefällt dir, was fehlt, was funktioniert nicht?</p><textarea id="fbT" rows="5" maxlength="2000" style="width:100%">' +
+                esc(draft) +
+                "</textarea>",
+              [
+                { t: "Abbrechen" },
+                {
+                  t: "Absenden",
+                  cls: "pri",
+                  fn: () => {
+                    draft = $("fbT").value.trim();
+                    if (!draft) return false;
+                    db.from("feedback")
+                      .insert({
+                        message: draft,
+                        username: meta.username || "",
+                        school: meta.school || "",
+                        email: session.user.email,
+                      })
+                      .then(({ error }) => {
+                        if (error)
+                          return say(
+                            "Feedback",
+                            "Nicht gesendet: " + error.message,
+                          );
+                        draft = "";
+                        say("Feedback", "Danke für dein Feedback!");
+                      });
+                  },
+                },
+              ],
+            );
+          menu("Feedback", "M4 5h16v11H9l-5 4z").onclick = (e) => {
+            e.stopPropagation();
+            feedback();
+          };
+          const out = menu("Abmelden", "M10 4H4v16h6M9 12h12m-4-4l4 4-4 4");
           out.onclick = async (e) => {
             e.stopPropagation();
             if (!(await sync())) {
@@ -16647,7 +16789,6 @@
             localStorage.removeItem("nr-owner");
             location.reload();
           };
-          $("side").append(out);
         })();
     </script>
   </body>
