@@ -3979,13 +3979,16 @@
           '" autocomplete="' + ac + '" style="width:100%"></label></p>';
         gate.innerHTML = '<div class="card" style="width:min(320px,90vw);max-height:95%;overflow:auto"><h2 id="aT">Anmelden</h2>' +
           '<p id="aMsg">Laden…</p><div id="aForm" hidden>' +
+          '<button class="b" id="oH" style="width:100%">Mit GitHub fortfahren</button>' +
+          '<p style="text-align:center;margin:10px 0">oder</p>' +
+
           field("aName", "Benutzername", "text", "nickname", true) +
           field("aMail", "E-Mail", "email", "username") +
           field("aPw", "Passwort (mind. 6 Zeichen)", "password", "current-password") +
           field("aSchool", "Welche Schule besuchst du?", "text", "organization", true) +
           '<button class="b pri" id="aGo" style="width:100%">Anmelden</button>' +
           '<p><span id="aQ">Noch kein Konto angelegt?</span> <a href="#" id="aSw">Registrieren</a></p>' +
-          '<small>Version 6</small></div></div>';
+          '<small>Version 10</small></div></div>';
         document.body.append(gate);
         const msg = (t) => ($("aMsg").textContent = t);
         if (!window.supabase) return msg("Keine Verbindung. Bitte Seite neu laden.");
@@ -4034,6 +4037,14 @@
             }
           };
           $("aGo").onclick = go;
+          $("oH").onclick = async () => {
+            msg("Weiterleitung…");
+            const { error } = await db.auth.signInWithOAuth({
+              provider: "github",
+              options: { redirectTo: location.origin + location.pathname },
+            });
+            if (error) msg("Fehler: " + error.message);
+          };
           $("aForm").onkeydown = (e) => { if (e.key === "Enter" && e.target.tagName === "INPUT") go(); };
           return;
         }
@@ -4083,11 +4094,13 @@
           return btn;
         };
         let meta = session.user.user_metadata || {};
+        const first = !meta.username || !meta.school; // z. B. nach Google/GitHub-Anmeldung
         const say = (t, text) => modal(t, "<p>" + esc(text) + "</p>", [{ t: "OK" }]);
-        menu("Mein Konto", "M12 4a4 4 0 100 8 4 4 0 000-8zM4 21c0-4 4-6 8-6s8 2 8 6").onclick = (e) => {
+        const acc = menu("Mein Konto", "M12 4a4 4 0 100 8 4 4 0 000-8zM4 21c0-4 4-6 8-6s8 2 8 6");
+        acc.onclick = (e) => {
           e.stopPropagation();
           modal("Mein Konto", "<p>" + esc(session.user.email) + "</p>" +
-            '<p><label>Benutzername <input id="kName" value="' + esc(meta.username || "").replace(/"/g, "&quot;") + '"></label></p>' +
+            '<p><label>Benutzername <input id="kName" value="' + esc(meta.username || meta.user_name || meta.full_name || "").replace(/"/g, "&quot;") + '"></label></p>' +
             '<p><label>Schule <input id="kSchool" value="' + esc(meta.school || "").replace(/"/g, "&quot;") + '"></label></p>', [
             { t: "Abbrechen" },
             { t: "Speichern", cls: "pri", fn: () => {
@@ -4099,6 +4112,7 @@
             } },
           ]);
         };
+        if (first) setTimeout(() => acc.click(), 400); // Benutzername und Schule abfragen
         let draft = "";
         const feedback = () => modal("Feedback",
           '<p>Was gefällt dir, was fehlt, was funktioniert nicht?</p><textarea id="fbT" rows="5" maxlength="2000" style="width:100%">' +
